@@ -2,27 +2,17 @@ import { useState, useEffect } from "react";
 import { Download, Trash2, Bookmark, BookmarkCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { jsPDF } from "jspdf";
-
-interface Prediction {
-  id: string;
-  image_url: string;
-  blood_group: string;
-  diabetes_status: string;
-  age_group: string;
-  gender: string;
-  confidence_score: number;
-  created_at: string;
-  isBookmarked?: boolean;
-  patient_first_name: string | null;
-  patient_last_name: string | null;
-  patient_email: string | null;
-  patient_phone: string | null;
-  patient_address: string | null;
-}
+import {
+  fetchPredictionsByUser,
+  deletePrediction as deletePredictionLocal,
+  addBookmark,
+  removeBookmark,
+  isBookmarked,
+  type Prediction,
+} from "@/lib/localStore";
 
 interface PredictionHistoryProps {
   refreshTrigger: number;
@@ -34,117 +24,70 @@ const PredictionHistory = ({ refreshTrigger }: PredictionHistoryProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
 
-  const fetchPredictions = async () => {
+  const fetchPredictions = () => {
     if (!user) return;
-
-    try {
-      const { data: predictionsData, error: predictionsError } = await supabase
-        .from("fingerprint_predictions")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (predictionsError) throw predictionsError;
-
-      const { data: bookmarksData } = await supabase
-        .from("bookmarks")
-        .select("prediction_id")
-        .eq("user_id", user.id);
-
-      const bookmarkedIds = new Set(bookmarksData?.map((b) => b.prediction_id) || []);
-
-      const predictionsWithBookmarks = (predictionsData || []).map((p) => ({
-        ...p,
-        isBookmarked: bookmarkedIds.has(p.id),
-      }));
-
-      setPredictions(predictionsWithBookmarks);
-    } catch (error) {
-      console.error("Failed to fetch predictions:", error);
-    } finally {
-      setLoading(false);
-    }
+    const data = fetchPredictionsByUser(user.id);
+    const bookmarkedData = data.map((p) => ({
+      ...p,
+      isBookmarked: isBookmarked(user.id, p.id),
+    }));
+    setPredictions(bookmarkedData);
+    setLoading(false);
   };
 
   useEffect(() => {
     fetchPredictions();
   }, [user, refreshTrigger]);
 
-  const toggleBookmark = async (prediction: Prediction) => {
+  const toggleBookmark = (prediction: Prediction) => {
     if (!user) return;
-
-    try {
-      if (prediction.isBookmarked) {
-        await supabase
-          .from("bookmarks")
-          .delete()
-          .eq("user_id", user.id)
-          .eq("prediction_id", prediction.id);
-        
-        toast({ title: "Bookmark removed" });
-      } else {
-        await supabase
-          .from("bookmarks")
-          .insert({ user_id: user.id, prediction_id: prediction.id });
-        
-        toast({ title: "Bookmarked!" });
-      }
-
-      fetchPredictions();
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to update bookmark",
-        variant: "destructive",
-      });
+    if (prediction.isBookmarked) {
+      removeBookmark(user.id, prediction.id);
+      toast({ title: "Bookmark removed" });
+    } else {
+      addBookmark(user.id, prediction.id);
+      toast({ title: "Bookmarked!" });
     }
+    fetchPredictions();
   };
 
-  const deletePrediction = async (id: string) => {
-    try {
-      await supabase.from("fingerprint_predictions").delete().eq("id", id);
-      toast({ title: "Prediction deleted" });
-      fetchPredictions();
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to delete prediction",
-        variant: "destructive",
-      });
-    }
+  const handleDelete = (id: string) => {
+    deletePredictionLocal(id);
+    toast({ title: "Prediction deleted" });
+    fetchPredictions();
   };
 
   const downloadPDF = (prediction: Prediction) => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
-    
+
     // Header
     doc.setFillColor(99, 102, 241);
     doc.rect(0, 0, pageWidth, 40, "F");
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(24);
     doc.text("FP-Predict Report", 20, 25);
-    
+
     // Reset text color
     doc.setTextColor(0, 0, 0);
-    
+
     // Report info
     doc.setFontSize(12);
     doc.text(`Report ID: ${prediction.id.slice(0, 8)}`, 20, 55);
     doc.text(`Date: ${new Date(prediction.created_at).toLocaleDateString()}`, 20, 65);
-    
+
     // Patient details section
     let yPos = 85;
     if (prediction.patient_first_name) {
       doc.setFontSize(16);
       doc.text("Patient Information", 20, yPos);
       yPos += 12;
-      
+
       doc.setFontSize(12);
       const patientName = [prediction.patient_first_name, prediction.patient_last_name].filter(Boolean).join(" ");
       doc.text(`Name: ${patientName}`, 20, yPos);
       yPos += 8;
-      
+
       if (prediction.patient_email) {
         doc.text(`Email: ${prediction.patient_email}`, 20, yPos);
         yPos += 8;
@@ -159,12 +102,12 @@ const PredictionHistory = ({ refreshTrigger }: PredictionHistoryProps) => {
       }
       yPos += 10;
     }
-    
+
     // Results section
     doc.setFontSize(18);
     doc.text("Prediction Results", 20, yPos);
     yPos += 15;
-    
+
     doc.setFontSize(14);
     const results = [
       ["Blood Group", prediction.blood_group],
@@ -188,7 +131,6 @@ const PredictionHistory = ({ refreshTrigger }: PredictionHistoryProps) => {
     doc.text("Generated by FP-Predict - Fingerprint Prediction System", 20, 280);
 
     doc.save(`fingerprint-report-${prediction.id.slice(0, 8)}.pdf`);
-    
     toast({ title: "Report downloaded!" });
   };
 
@@ -230,24 +172,34 @@ const PredictionHistory = ({ refreshTrigger }: PredictionHistoryProps) => {
                 alt="Fingerprint"
                 className="w-16 h-16 rounded-lg object-cover"
               />
-              
-              <div className="flex-1 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
-                <div>
-                  <p className="text-muted-foreground">Blood Group</p>
-                  <p className="font-semibold">{prediction.blood_group}</p>
+
+              <div className="flex-1 min-w-0">
+                {prediction.patient_first_name && (
+                  <p className="text-xs font-semibold text-primary mb-1">
+                    {[prediction.patient_first_name, prediction.patient_last_name].filter(Boolean).join(" ")}
+                  </p>
+                )}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+                  <div>
+                    <p className="text-muted-foreground text-xs">Blood Group</p>
+                    <p className="font-semibold">{prediction.blood_group}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs">Diabetes</p>
+                    <p className="font-semibold">{prediction.diabetes_status}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs">Age Group</p>
+                    <p className="font-semibold">{prediction.age_group}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs">Gender</p>
+                    <p className="font-semibold">{prediction.gender}</p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-muted-foreground">Diabetes</p>
-                  <p className="font-semibold">{prediction.diabetes_status}</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Age Group</p>
-                  <p className="font-semibold">{prediction.age_group}</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Gender</p>
-                  <p className="font-semibold">{prediction.gender}</p>
-                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {new Date(prediction.created_at).toLocaleString()}
+                </p>
               </div>
 
               <div className="flex items-center gap-2">
@@ -273,7 +225,7 @@ const PredictionHistory = ({ refreshTrigger }: PredictionHistoryProps) => {
                 <Button
                   variant="ghost"
                   size="icon"
-                  onClick={() => deletePrediction(prediction.id)}
+                  onClick={() => handleDelete(prediction.id)}
                   className="text-destructive hover:text-destructive"
                 >
                   <Trash2 className="w-4 h-4" />

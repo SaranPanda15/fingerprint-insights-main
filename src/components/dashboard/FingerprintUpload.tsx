@@ -1,13 +1,13 @@
 import { useState, useRef } from "react";
-import { Upload, Loader2, Fingerprint, X, User, Brain, Sparkles } from "lucide-react";
+import { Upload, Loader2, Fingerprint, X, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { insertPrediction } from "@/lib/localStore";
 
 interface PredictionResult {
   blood_group: string;
@@ -139,25 +139,23 @@ const FingerprintUpload = ({ onPredictionComplete }: FingerprintUploadProps) => 
       const result: PredictionResult = await response.json();
       setPrediction(result);
 
-      // Save prediction to database with patient details
+      // Save prediction to localStorage with patient details
       const dummyImageUrl = `https://api.dicebear.com/7.x/shapes/svg?seed=${Date.now()}`;
 
-      const { error: insertError } = await supabase
-        .from("fingerprint_predictions")
-        .insert({
-          user_id: user.id,
-          image_url: dummyImageUrl,
-          blood_group: result.blood_group,
-          diabetes_status: result.diabetes_status,
-          age_group: result.age_group,
-          gender: result.gender,
-          confidence_score: result.confidence_score,
-          patient_first_name: patientDetails.firstName.trim(),
-          patient_last_name: patientDetails.lastName.trim() || null,
-          patient_email: patientDetails.email.trim() || null,
-          patient_phone: patientDetails.phone.trim() || null,
-          patient_address: patientDetails.address.trim() || null,
-        });
+      const { error: insertError } = insertPrediction({
+        user_id: user.id,
+        image_url: dummyImageUrl,
+        blood_group: result.blood_group,
+        diabetes_status: result.diabetes_status,
+        age_group: result.age_group,
+        gender: result.gender,
+        confidence_score: result.confidence_score,
+        patient_first_name: patientDetails.firstName.trim(),
+        patient_last_name: patientDetails.lastName.trim() || null,
+        patient_email: patientDetails.email.trim() || null,
+        patient_phone: patientDetails.phone.trim() || null,
+        patient_address: patientDetails.address.trim() || null,
+      });
 
       if (insertError) {
         console.error("Failed to save prediction:", insertError);

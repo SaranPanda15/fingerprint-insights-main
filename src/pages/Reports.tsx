@@ -1,26 +1,11 @@
 import { useState, useEffect } from "react";
 import DashboardLayout from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { FileText, Download, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { jsPDF } from "jspdf";
-
-interface Prediction {
-  id: string;
-  blood_group: string;
-  diabetes_status: string;
-  age_group: string;
-  gender: string;
-  confidence_score: number;
-  created_at: string;
-  patient_first_name: string | null;
-  patient_last_name: string | null;
-  patient_email: string | null;
-  patient_phone: string | null;
-  patient_address: string | null;
-}
+import { fetchPredictionsByUser, type Prediction } from "@/lib/localStore";
 
 const Reports = () => {
   const [predictions, setPredictions] = useState<Prediction[]>([]);
@@ -28,32 +13,22 @@ const Reports = () => {
   const { user } = useAuth();
 
   useEffect(() => {
-    const fetchPredictions = async () => {
-      if (!user) return;
-
-      const { data } = await supabase
-        .from("fingerprint_predictions")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      setPredictions(data || []);
-      setLoading(false);
-    };
-
-    fetchPredictions();
+    if (!user) return;
+    const data = fetchPredictionsByUser(user.id);
+    setPredictions(data);
+    setLoading(false);
   }, [user]);
 
   const downloadAllReports = () => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
-    
+
     doc.setFillColor(99, 102, 241);
     doc.rect(0, 0, pageWidth, 40, "F");
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(24);
     doc.text("FP-Predict - All Reports", 20, 25);
-    
+
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(12);
     doc.text(`Generated: ${new Date().toLocaleDateString()}`, 20, 55);
@@ -65,15 +40,15 @@ const Reports = () => {
         doc.addPage();
         yPos = 20;
       }
-      
+
       doc.setFontSize(14);
       doc.setFont("helvetica", "bold");
       doc.text(`Report #${index + 1}`, 20, yPos);
       yPos += 8;
-      
+
       doc.setFontSize(10);
       doc.setFont("helvetica", "normal");
-      
+
       // Patient details
       if (p.patient_first_name) {
         const patientName = [p.patient_first_name, p.patient_last_name].filter(Boolean).join(" ");
@@ -92,10 +67,14 @@ const Reports = () => {
           yPos += 6;
         }
       }
-      
+
       doc.text(`Date: ${new Date(p.created_at).toLocaleDateString()}`, 20, yPos);
       yPos += 6;
-      doc.text(`Blood: ${p.blood_group} | Diabetes: ${p.diabetes_status} | Age Group: ${p.age_group} | Predicted Gender: ${p.gender}`, 20, yPos);
+      doc.text(
+        `Blood: ${p.blood_group} | Diabetes: ${p.diabetes_status} | Age Group: ${p.age_group} | Gender: ${p.gender}`,
+        20,
+        yPos
+      );
       yPos += 6;
       doc.text(`Confidence: ${p.confidence_score.toFixed(1)}%`, 20, yPos);
       yPos += 15;
@@ -131,6 +110,9 @@ const Reports = () => {
             <CardContent className="py-12 text-center">
               <FileText className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
               <p className="text-muted-foreground">No reports yet</p>
+              <p className="text-sm text-muted-foreground mt-1">
+                Upload and analyze a fingerprint from the Dashboard to generate reports
+              </p>
             </CardContent>
           </Card>
         ) : (
@@ -162,7 +144,9 @@ const Reports = () => {
                         <div>
                           <p className="text-xs text-muted-foreground">Name</p>
                           <p className="font-medium">
-                            {[prediction.patient_first_name, prediction.patient_last_name].filter(Boolean).join(" ")}
+                            {[prediction.patient_first_name, prediction.patient_last_name]
+                              .filter(Boolean)
+                              .join(" ")}
                           </p>
                         </div>
                         {prediction.patient_email && (
@@ -186,7 +170,7 @@ const Reports = () => {
                       </div>
                     </div>
                   )}
-                  
+
                   {/* Prediction Results */}
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
                     <div>
@@ -207,7 +191,9 @@ const Reports = () => {
                     </div>
                     <div>
                       <p className="text-xs text-muted-foreground">Confidence</p>
-                      <p className="font-semibold text-secondary">{prediction.confidence_score.toFixed(1)}%</p>
+                      <p className="font-semibold text-secondary">
+                        {prediction.confidence_score.toFixed(1)}%
+                      </p>
                     </div>
                   </div>
                 </CardContent>
